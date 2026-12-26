@@ -1,0 +1,40 @@
+# Copy this file to terraform.tfvars and fill in your values.
+# terraform.tfvars is gitignored — never commit it.
+
+# Base name used as a prefix for all AWS resources.
+project_name = "agentcore-otel-finops-pack"
+
+# Target AWS region.
+aws_region = "us-east-1"
+
+# Bedrock model for the AgentCore Runtime.
+# amazon.nova-lite-v1:0 is first-party and works on Free Plan accounts.
+# Paid accounts can switch to anthropic.claude-haiku-4-5 or anthropic.claude-sonnet-4-5.
+model_id = "amazon.nova-lite-v1:0"
+
+# Keep false until after `make build-push` completes.
+# AWS rejects Runtime creation if the ECR image does not exist.
+deploy_runtime = false
+
+# Set to true to allow terraform destroy to remove the ECR repo without manual image cleanup.
+ecr_force_delete = true
+
+# Leave empty to skip VPC restriction on the AgentCore Gateway.
+restrict_to_vpc_id = ""
+
+# Set to true to create CloudWatch alarms (Lambda errors, Runtime health, DynamoDB throttles).
+enable_alarms = false
+
+# SNS topic ARN for alarm notifications. Leave empty to skip alarm actions.
+alarm_sns_topic_arn = ""
+
+# Point-in-time recovery for the DynamoDB session table. Off by default to avoid extra cost.
+dynamodb_pitr_enabled = false
+
+# "true"  = vendor-neutral OTLP/Grafana mode (local stack or self-hosted collector)
+# "false" = CloudWatch ADOT mode
+disable_adot_observability = "true"
+
+# OTLP exporter endpoint for the Runtime container.
+# In vendor-neutral mode, point this at your OTel Collector.
+otel_exporter_endpoint = "http://localhost:4317"
