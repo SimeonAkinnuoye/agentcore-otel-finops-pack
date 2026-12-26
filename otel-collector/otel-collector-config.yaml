@@ -1,0 +1,113 @@
+extensions:
+  health_check:
+    endpoint: "0.0.0.0:13133"
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: "0.0.0.0:4317"
+      http:
+        endpoint: "0.0.0.0:4318"
+
+  # Scrapes the collector's own Prometheus metrics exposed on port 8888.
+  prometheus/self:
+    config:
+      scrape_configs:
+        - job_name: otel-collector-self
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["0.0.0.0:8888"]
+
+processors:
+  memory_limiter:
+    check_interval: 5s
+    limit_mib: 256
+    spike_limit_mib: 64
+
+  batch:
+    send_batch_size: 1024
+    timeout: 5s
+
+  # Redact PII before traces reach Tempo.
+  # Bearer tokens and email addresses appear in mock-traffic spans to exercise this path.
+  transform/pii:
+    trace_statements:
+      - context: span
+        statements:
+          - replace_pattern(attributes["http.request.header.authorization"], "Bearer\\s+[A-Za-z0-9._\\-]+", "Bearer [REDACTED]")
+          - replace_pattern(attributes["user.email"], "[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}", "[REDACTED]")
+
+  # Drop internal health-check spans to keep Tempo clean.
+  filter/health:
+    traces:
+      span:
+        - 'attributes["http.target"] == "/health"'
+        - 'attributes["http.url"] == "http://localhost:13133/"'
+
+exporters:
+  otlphttp/tempo:
+    endpoint: "http://tempo:4318"
+    tls:
+      insecure: true
+
+  # Receives spanmetrics output and app metric counters (gen_ai_client_token_usage).
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+    namespace: ""
+    send_timestamps: true
+    metric_expiration: 10m
+    enable_open_metrics: false
+
+connectors:
+  spanmetrics:
+    histogram:
+      explicit:
+        buckets: [10ms, 50ms, 100ms, 250ms, 500ms, 1s, 2s, 5s]
+    # Only low-cardinality attributes as dimensions — token counts must NOT be here.
+    dimensions:
+      - name: gen_ai.request.model
+        default: unknown
+      - name: mcp.tool.name
+        default: ""
+    exemplars:
+      enabled: true
+    namespace: ""
+
+service:
+  extensions: [health_check]
+
+  telemetry:
+    logs:
+      level: warn
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: "0.0.0.0"
+                port: 8888
+
+  pipelines:
+    traces:
+      receivers:  [otlp]
+      processors: [memory_limiter, transform/pii, filter/health, batch]
+      exporters:  [otlphttp/tempo, spanmetrics]
+
+    # App metrics — gen_ai_client_token_usage counters emitted by telemetry.py and mock-traffic.py.
+    metrics:
+      receivers:  [otlp]
+      processors: [memory_limiter, batch]
+      exporters:  [prometheus]
+
+    # spanmetrics connector output — call counts, error rates, latency histograms per model and tool.
+    metrics/spanmetrics:
+      receivers:  [spanmetrics]
+      processors: [batch]
+      exporters:  [prometheus]
+
+    # Collector self-metrics scraped from port 8888 and re-exported to port 8889 for Grafana.
+    metrics/collector:
+      receivers:  [prometheus/self]
+      processors: [batch]
+      exporters:  [prometheus]

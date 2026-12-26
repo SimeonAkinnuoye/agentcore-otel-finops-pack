@@ -1,0 +1,14 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Collector self-metrics — otelcol_receiver_*, otelcol_exporter_*, otelcol_process_memory_rss
+  - job_name: otel-collector-self
+    static_configs:
+      - targets: ["otel-collector:8888"]
+
+  # App metrics + spanmetrics — gen_ai_client_token_usage, spanmetrics_* call counts and latency
+  - job_name: otel-collector-app
+    static_configs:
+      - targets: ["otel-collector:8889"]
